@@ -148,10 +148,8 @@ Issues and pull requests are welcome.
 
 [MIT](LICENSE) © 2026 JackLiu27
 
-<!-- Support
 ## Support
 
-If you find GamepadBatteryBar useful, you can support its development:
+If GamepadBatteryBar saved you from a controller dying mid-fight, you can [buy me a coffee](https://buymeacoffee.com/jackliu27).
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?logo=buy-me-a-coffee)](https://buymeacoffee.com/YOUR_BUYMEACOFFEE_USERNAME)
--->
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-jackliu27-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/jackliu27)
