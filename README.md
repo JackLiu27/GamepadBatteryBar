@@ -1,6 +1,8 @@
 # GamepadBatteryBar
 
-**See the battery level of every connected game controller right in your macOS menu bar — and get warned before one dies.**
+### macOS still doesn't show your PS5, Xbox, or Switch controller battery in the menu bar — until it dies mid-boss fight.
+
+**GamepadBatteryBar puts every connected controller's battery level in your menu bar and warns you before one runs out.**
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)](#requirements)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-blue)](#requirements)
@@ -10,7 +12,17 @@
 
 ![GamepadBatteryBar preview](docs/preview.png)
 
-GamepadBatteryBar is a tiny, native menu bar app. It shows the lowest battery level of your connected controllers, lists every controller in a clean popover, and alerts you when a controller drops below 20%. It only **reads** battery information — it never remaps buttons or takes control of your controller, so games and streaming apps (Nightjar, Moonlight, …) keep working normally.
+Your MacBook shows its own battery. Your AirPods show theirs. But plug in — or pair — a DualSense, an Xbox controller or a pair of Joy-Cons, and macOS leaves you guessing. On the couch, streaming to the TV, the first sign of a low battery is usually the controller going dead at the worst possible moment.
+
+GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest battery level of your connected controllers, lists every controller in a clean popover, and alerts you when a controller drops below 20%.
+
+## Why GamepadBatteryBar
+
+- **Zero dependencies** — one small native app, no drivers, no Steam, no background helpers.
+- **Native Swift** for Apple Silicon (AppKit + SwiftUI), menu bar only, negligible CPU.
+- **Read-only** — it only *reads* battery information and never seizes or remaps the controller, so rumble, adaptive triggers, games, remappers and streaming apps (Nightjar, Moonlight, …) keep working normally.
+- **Separate Left / Right Joy-Con levels** — a Joy-Con pair shows **L** and **R** individually, so you know which side is dying.
+- **Low-battery alert (< 20%)** — on-screen banner (even over full-screen games), sound and a macOS notification, without nagging.
 
 ## Features
 
@@ -38,7 +50,17 @@ GamepadBatteryBar is a tiny, native menu bar app. It shows the lowest battery le
 
 ## Quick Start
 
-### Option A — Download the prebuilt app (recommended)
+### One-line install (prebuilt app)
+
+Paste this into Terminal:
+
+```bash
+cd "$(mktemp -d)" && curl -fsSL -o gbb.zip https://github.com/JackLiu27/GamepadBatteryBar/releases/download/v1.0.0/GamepadBatteryBar-v1.0.0-macos-arm64.zip && ditto -x -k gbb.zip . && bash GamepadBatteryBar-v1.0.0-macos-arm64/scripts/install.sh
+```
+
+This downloads the v1.0.0 release, installs `GamepadBatteryBar.app` to `~/Applications`, starts it at login and launches it. Look for the controller icon in the menu bar. Requires an Apple Silicon Mac.
+
+### Option A — Download the prebuilt app manually
 
 1. Download `GamepadBatteryBar-v1.0.0-macos-arm64.zip` from the [**Releases**](https://github.com/JackLiu27/GamepadBatteryBar/releases) page and unzip it.
 2. In Terminal, `cd` into the unzipped folder and run:
@@ -46,10 +68,6 @@ GamepadBatteryBar is a tiny, native menu bar app. It shows the lowest battery le
    ```bash
    bash scripts/install.sh
    ```
-
-   This copies `GamepadBatteryBar.app` to `~/Applications`, creates a LaunchAgent so it starts at login, and launches it.
-
-> The app is ad-hoc signed (not notarized). If macOS says it "cannot be opened because it is from an unidentified developer", right-click the app › **Open**, or run `xattr -dr com.apple.quarantine ~/Applications/GamepadBatteryBar.app`. `install.sh` removes the quarantine flag for you.
 
 ### Option B — Build from source
 
@@ -111,9 +129,16 @@ scripts/uninstall.sh   Remove the app and LaunchAgent
 docs/                  Images used in this README
 ```
 
-## Related
+## Part of the Mac Couch Gaming Kit
 
-- [GamepadMouseBar](https://github.com/JackLiu27/GamepadMouseBar) — control the macOS cursor with a game controller.
+Two tiny native menu bar tools for playing PC games on your Mac from the couch:
+
+| Tool | What it does |
+| --- | --- |
+| **GamepadBatteryBar** (this repo) | See your PS5 / Xbox / Switch controller battery in the menu bar, with a < 20% low-battery alert |
+| [**GamepadMouseBar**](https://github.com/JackLiu27/GamepadMouseBar) | Use your controller as a mouse: 144 Hz cursor, scrolling, clicks, auto-pause while streaming |
+
+If GamepadBatteryBar saves you from a dead controller mid-fight, a ⭐️ and sharing it with other couch gamers really helps.
 
 ## Contributing
 
