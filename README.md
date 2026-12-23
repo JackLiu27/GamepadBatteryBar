@@ -1,22 +1,59 @@
+<div align="center">
+
+<img src="docs/logo.png" width="120" alt="GamepadBatteryBar logo">
+
 # GamepadBatteryBar
 
-### macOS still doesn't show your PS5, Xbox, or Switch controller battery in the menu bar — until it dies mid-boss fight.
+### See your PS5, Xbox & Switch controller battery right in the macOS menu bar — and never die mid-boss fight again.
 
-**GamepadBatteryBar puts every connected controller's battery level in your menu bar and warns you before one runs out.**
+[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](#requirements)
+[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-0a84ff?logo=apple&logoColor=white)](#requirements)
+[![Native Swift](https://img.shields.io/badge/Native-Swift-F05138?logo=swift&logoColor=white)](#build-from-source)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-2ea44f)](#why-gamepadbatterybar)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/JackLiu27/GamepadBatteryBar?style=social)](https://github.com/JackLiu27/GamepadBatteryBar/stargazers)
+[![Release](https://img.shields.io/github/v/release/JackLiu27/GamepadBatteryBar?color=blue)](https://github.com/JackLiu27/GamepadBatteryBar/releases)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-jackliu27-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/jackliu27)
 
-[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)](#requirements)
-[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-blue)](#requirements)
-[![Swift](https://img.shields.io/badge/Swift-5-orange?logo=swift)](#build-from-source)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/JackLiu27/GamepadBatteryBar)](https://github.com/JackLiu27/GamepadBatteryBar/releases)
+<img src="docs/preview.png" alt="GamepadBatteryBar: controller battery in the macOS menu bar, a dark-mode popover listing DualSense, Xbox and Joy-Con L/R levels, and a low-battery alert over a full-screen game" width="100%">
 
-![GamepadBatteryBar preview](docs/preview.png)
+<sub>Menu bar percentage at a glance · every controller in one dark-mode popover, with separate <b>L / R</b> Joy-Con levels · a floating <b>&lt; 20%</b> warning, even over full-screen games.</sub>
 
-Your MacBook shows its own battery. Your AirPods show theirs. But plug in — or pair — a DualSense, an Xbox controller or a pair of Joy-Cons, and macOS leaves you guessing. On the couch, streaming to the TV, the first sign of a low battery is usually the controller going dead at the worst possible moment.
+<br><br>
+
+<a href="#quick-start"><b>⚡ Install in 30 seconds</b></a> ·
+<a href="#features"><b>✨ Features</b></a> ·
+<a href="#comparison"><b>📊 Comparison</b></a> ·
+<a href="https://github.com/JackLiu27/GamepadMouseBar"><b>🖱️ GamepadMouseBar</b></a> ·
+<a href="https://buymeacoffee.com/jackliu27"><b>☕ Buy Me a Coffee</b></a>
+
+</div>
+
+---
+
+## 😩 The problem
+
+Your MacBook shows its own battery. Your AirPods show theirs. But plug in — or pair — a DualSense, an Xbox controller or a pair of Joy-Cons, and **macOS leaves you guessing**. On the couch, streaming to the TV, the first sign of a low battery is usually the controller going dead at the worst possible moment — mid-boss fight.
+
+## ✨ The fix
 
 GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest battery level of your connected controllers, lists every controller in a clean popover, and alerts you when a controller drops below 20%.
 
-## Why GamepadBatteryBar
+## 📊 Comparison
+
+| | **GamepadBatteryBar** | Checking Bluetooth settings | Steam / big launcher apps |
+| --- | :---: | :---: | :---: |
+| Battery always visible in the menu bar | ✅ | ❌ Open Settings every time | ⚠️ Only while the app runs |
+| DualSense, Xbox (Bluetooth) & Joy-Con / Switch Pro | ✅ | ⚠️ Limited | ⚠️ Depends |
+| Separate Left / Right Joy-Con levels | ✅ | ❌ | ⚠️ Varies |
+| Low-battery alert over full-screen games | ✅ | ❌ | ⚠️ Varies |
+| Read-only — never remaps or seizes the controller | ✅ | ✅ | ⚠️ Varies |
+| Zero dependencies, tiny native app | ✅ | — | ❌ Large install |
+| Free & open source (MIT) | ✅ | — | ⚠️ Proprietary |
+
+<sub>Comparison is a general overview of typical alternatives, not a feature audit of any specific app.</sub>
+
+## 💡 Why GamepadBatteryBar
 
 - **Zero dependencies** — one small native app, no drivers, no Steam, no background helpers.
 - **Native Swift** for Apple Silicon (AppKit + SwiftUI), menu bar only, negligible CPU.
@@ -24,7 +61,7 @@ GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest 
 - **Separate Left / Right Joy-Con levels** — a Joy-Con pair shows **L** and **R** individually, so you know which side is dying.
 - **Low-battery alert (< 20%)** — on-screen banner (even over full-screen games), sound and a macOS notification, without nagging.
 
-## Features
+## 🔋 Features
 
 - **Menu bar at a glance** — a controller icon plus the lowest known battery percentage. It turns red when any controller is below 20%. Prefer a minimal look? Switch to **Icon only** (the icon turns red when a controller is low).
 - **Popover with every controller** — name, connection/charging state, percentage and a colored battery bar. Joy-Con pairs show separate **L** and **R** levels.
@@ -42,15 +79,15 @@ GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest 
 - **Launch at login** — toggle it right from the popover.
 - **Read-only** — no button remapping, no exclusive HID access, no network access.
 
-## Requirements
+## 📋 Requirements
 
 - A Mac with **Apple Silicon** (M1 or later)
 - **macOS 13 Ventura** or later
 - To build from source: Xcode or the Xcode Command Line Tools (`xcode-select --install`)
 
-## Quick Start
+## ⚡ Quick Start
 
-### One-line install (prebuilt app)
+### 30-second one-line install (prebuilt app)
 
 Paste this into Terminal:
 
@@ -109,7 +146,7 @@ rm -f ~/Library/LaunchAgents/io.github.jackliu27.GamepadBatteryBar.plist
 rm -rf ~/Applications/GamepadBatteryBar.app
 ```
 
-## Troubleshooting
+## 🛠️ Troubleshooting
 
 | Problem | Fix |
 | --- | --- |
@@ -126,19 +163,17 @@ Sources/main.swift     App source (single file, AppKit + SwiftUI)
 scripts/build.sh       Build the .app and the release .zip
 scripts/install.sh     Install to ~/Applications + LaunchAgent
 scripts/uninstall.sh   Remove the app and LaunchAgent
-docs/                  Images used in this README
+docs/                  Logo and images used in this README
 ```
 
-## Part of the Mac Couch Gaming Kit
+## 🛋️ Part of the Mac Couch Gaming Kit
 
 Two tiny native menu bar tools for playing PC games on your Mac from the couch:
 
 | Tool | What it does |
 | --- | --- |
 | **GamepadBatteryBar** (this repo) | See your PS5 / Xbox / Switch controller battery in the menu bar, with a < 20% low-battery alert |
-| [**GamepadMouseBar**](https://github.com/JackLiu27/GamepadMouseBar) | Use your controller as a mouse: 144 Hz cursor, scrolling, clicks, auto-pause while streaming |
-
-If GamepadBatteryBar saves you from a dead controller mid-fight, a ⭐️ and sharing it with other couch gamers really helps.
+| [**GamepadMouseBar**](https://github.com/JackLiu27/GamepadMouseBar) | Use your controller as a 144 Hz mouse + PS5-style on-screen keyboard, with auto-pause while streaming |
 
 ## Contributing
 
@@ -148,8 +183,16 @@ Issues and pull requests are welcome.
 
 [MIT](LICENSE) © 2026 JackLiu27
 
-## Support
+## ☕ Support the Project
 
-If GamepadBatteryBar saved you from a controller dying mid-fight, you can [buy me a coffee](https://buymeacoffee.com/jackliu27).
+<div align="center">
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-jackliu27-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/jackliu27)
+Built on a living-room Mac mini hooked up to a 144Hz TV. If these tools saved you from getting off the couch, a ⭐ **Star** or a ☕ **Buy Me a Coffee** keeps new features coming!
+
+<br>
+
+<a href="https://buymeacoffee.com/jackliu27"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-jackliu27-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee" height="40"></a>
+&nbsp;
+<a href="https://github.com/JackLiu27/GamepadBatteryBar"><img src="https://img.shields.io/github/stars/JackLiu27/GamepadBatteryBar?style=for-the-badge&label=Star%20on%20GitHub&color=black" alt="Star on GitHub" height="40"></a>
+
+</div>
