@@ -4,7 +4,7 @@
 
 # GamepadBatteryBar
 
-### See your PS5, Xbox & Switch controller battery right in the macOS menu bar — and never die mid-boss fight again.
+### See your PS5, Xbox & Switch controller battery right in the macOS menu bar — green while charging, red when low — and never die mid-boss fight again.
 
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple&logoColor=white)](#requirements)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-0a84ff?logo=apple&logoColor=white)](#requirements)
@@ -39,6 +39,15 @@ Your MacBook shows its own battery. Your AirPods show theirs. But plug in — or
 
 GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest battery level of your connected controllers, lists every controller in a clean popover, and alerts you when a controller drops below 20%.
 
+**Highlights**
+
+- 🎨 **One clean, unified 3-color indicator** — the controller icon and the percentage are tinted **together** as a single unit. No extra lightning-bolt icon, no clutter:
+  - 🟢 **Green** while a controller is charging
+  - 🔴 **Red** when a controller is low (< 20% and not charging)
+  - ⚪️⚫️ **Adaptive white / dark** the rest of the time, matching your light or dark menu bar
+- 🔌 **Accurate full-charge handling** — once a controller reports *full*, it is no longer treated as charging, so the indicator returns to the normal adaptive color instead of staying green.
+- 🔋 **Every controller at a glance** — DualSense, Xbox (Bluetooth) and Joy-Con / Switch Pro, with separate **L / R** Joy-Con levels and a low-battery alert that shows even over full-screen games.
+
 ## 📊 Comparison
 
 | | **GamepadBatteryBar** | Checking Bluetooth settings | Steam / big launcher apps |
@@ -46,6 +55,7 @@ GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest 
 | Battery always visible in the menu bar | ✅ | ❌ Open Settings every time | ⚠️ Only while the app runs |
 | DualSense, Xbox (Bluetooth) & Joy-Con / Switch Pro | ✅ | ⚠️ Limited | ⚠️ Depends |
 | Separate Left / Right Joy-Con levels | ✅ | ❌ | ⚠️ Varies |
+| Charging state visible at a glance (green) | ✅ | ❌ | ⚠️ Varies |
 | Low-battery alert over full-screen games | ✅ | ❌ | ⚠️ Varies |
 | Read-only — never remaps or seizes the controller | ✅ | ✅ | ⚠️ Varies |
 | Zero dependencies, tiny native app | ✅ | — | ❌ Large install |
@@ -60,10 +70,16 @@ GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest 
 - **Read-only** — it only *reads* battery information and never seizes or remaps the controller, so rumble, adaptive triggers, games, remappers and streaming apps (Nightjar, Moonlight, …) keep working normally.
 - **Separate Left / Right Joy-Con levels** — a Joy-Con pair shows **L** and **R** individually, so you know which side is dying.
 - **Low-battery alert (< 20%)** — on-screen banner (even over full-screen games), sound and a macOS notification, without nagging.
+- **Color = status** — green while charging, red when low, adaptive otherwise, with the icon and percentage always colored together.
 
 ## 🔋 Features
 
-- **Menu bar at a glance** — a controller icon plus the lowest known battery percentage. It turns red when any controller is below 20%. Prefer a minimal look? Switch to **Icon only** (the icon turns red when a controller is low).
+- **Menu bar at a glance, in 3 colors** — a controller icon plus the lowest known battery percentage, colored together as one clean indicator (no extra charging icon):
+  - 🟢 **Green** — at least one controller is charging.
+  - 🔴 **Red** — no controller is charging and at least one is below 20%.
+  - ⚪️⚫️ **Adaptive white / dark** — normal level; follows your light or dark menu bar.
+  - A controller that reports **full** counts as *not charging*, so a fully charged controller shows the normal adaptive color instead of staying green.
+  - Prefer a minimal look? Switch to **Icon only** — the icon follows the same three colors.
 - **Popover with every controller** — name, connection/charging state, percentage and a colored battery bar. Joy-Con pairs show separate **L** and **R** levels.
 - **Low-battery alert (< 20%)** — an on-screen banner that appears even over full-screen apps, plus a sound and a macOS notification. The alert re-arms only after the controller recovers to 25% or starts charging, and never repeats for the same controller within 30 minutes.
 - **Supported controllers**
@@ -92,14 +108,14 @@ GamepadBatteryBar is a tiny, **native Swift** menu bar app. It shows the lowest 
 Paste this into Terminal:
 
 ```bash
-cd "$(mktemp -d)" && curl -fsSL -o gbb.zip https://github.com/JackLiu27/GamepadBatteryBar/releases/download/v1.0.0/GamepadBatteryBar-v1.0.0-macos-arm64.zip && ditto -x -k gbb.zip . && bash GamepadBatteryBar-v1.0.0-macos-arm64/scripts/install.sh
+cd "$(mktemp -d)" && curl -fsSL -o gbb.zip https://github.com/JackLiu27/GamepadBatteryBar/releases/download/v1.1.0/GamepadBatteryBar-v1.1.0-macos-arm64.zip && ditto -x -k gbb.zip . && bash GamepadBatteryBar-v1.1.0-macos-arm64/scripts/install.sh
 ```
 
-This downloads the v1.0.0 release, installs `GamepadBatteryBar.app` to `~/Applications`, starts it at login and launches it. Look for the controller icon in the menu bar. Requires an Apple Silicon Mac.
+This downloads the v1.1.0 release, installs `GamepadBatteryBar.app` to `~/Applications`, starts it at login and launches it. Look for the controller icon in the menu bar. Requires an Apple Silicon Mac.
 
 ### Option A — Download the prebuilt app manually
 
-1. Download `GamepadBatteryBar-v1.0.0-macos-arm64.zip` from the [**Releases**](https://github.com/JackLiu27/GamepadBatteryBar/releases) page and unzip it.
+1. Download `GamepadBatteryBar-v1.1.0-macos-arm64.zip` from the [**Releases**](https://github.com/JackLiu27/GamepadBatteryBar/releases) page and unzip it.
 2. In Terminal, `cd` into the unzipped folder and run:
 
    ```bash
@@ -111,7 +127,7 @@ This downloads the v1.0.0 release, installs `GamepadBatteryBar.app` to `~/Applic
 ```bash
 git clone https://github.com/JackLiu27/GamepadBatteryBar.git
 cd GamepadBatteryBar
-./scripts/build.sh      # builds build/GamepadBatteryBar.app and dist/GamepadBatteryBar-v1.0.0-macos-arm64.zip
+./scripts/build.sh      # builds build/GamepadBatteryBar.app and dist/GamepadBatteryBar-v1.1.0-macos-arm64.zip
 ./scripts/install.sh    # installs to ~/Applications and starts it at login
 ```
 

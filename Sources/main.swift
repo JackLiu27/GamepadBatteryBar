@@ -658,7 +658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             var charging = false
             if let b = c.battery {
                 if b.batteryState != .unknown { pct = Int((b.batteryLevel * 100).rounded()) }
-                charging = (b.batteryState == .charging || b.batteryState == .full)
+                charging = (b.batteryState == .charging)
             }
             var info = PadInfo(key: key, name: name, percent: pct, charging: charging)
             let lname = name.lowercased()
@@ -728,28 +728,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     // Menu bar: icon + only the lowest known battery percentage (or icon only).
+    // 3-color status: charging -> icon + text green; low (not charging) -> icon + text red;
+    // otherwise standard adaptive template (white on dark menu bar / black on light).
     func updateStatusItem(_ pads: [PadInfo]) {
         guard let b = statusItem.button else { return }
-        let anyLow = pads.contains { $0.isLow }
+        let anyCharging = !pads.isEmpty && pads.contains { $0.charging }
+        let anyLow = !pads.isEmpty && !anyCharging && pads.contains { $0.isLow }
+        let tint: NSColor? = anyCharging ? .systemGreen : (anyLow ? .systemRed : nil)
         let symbol = pads.isEmpty ? "gamecontroller" : "gamecontroller.fill"
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "Controller battery")
-        img?.isTemplate = true
+        var img = NSImage(systemSymbolName: symbol, accessibilityDescription: "Controller battery")
+        if let tint, let base = img,
+           let colored = base.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [tint])) {
+            colored.isTemplate = false
+            img = colored
+        } else {
+            img?.isTemplate = true
+        }
         b.image = img
         b.imagePosition = .imageLeading
         b.contentTintColor = nil
         b.title = ""
 
         let lowest = pads.compactMap { $0.percent }.min()
-        if !pads.isEmpty && model.iconOnly && anyLow {
-            let cfg = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
-            if let red = NSImage(systemSymbolName: symbol, accessibilityDescription: "Controller battery low")?.withSymbolConfiguration(cfg) {
-                red.isTemplate = false
-                b.image = red
-            }
-        } else if !pads.isEmpty && !model.iconOnly, let lo = lowest {
+        if !pads.isEmpty && !model.iconOnly, let lo = lowest {
             b.attributedTitle = NSAttributedString(string: " \(lo)%", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
-                .foregroundColor: anyLow ? NSColor.systemRed : NSColor.labelColor,
+                .foregroundColor: tint ?? NSColor.labelColor,
             ])
         }
         b.toolTip = pads.isEmpty ? "No controllers connected" : pads.map { "\($0.displayName): \($0.text ?? ($0.percent.map { "\($0)%" } ?? "battery unknown"))\($0.charging ? " (charging)" : "")" }.joined(separator: "\n")
