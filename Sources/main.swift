@@ -1,13 +1,14 @@
 import AppKit
 import GameController
+import CoreHaptics
 import UserNotifications
 import IOKit
 import IOKit.hid
 import SwiftUI
 import CoreBluetooth
 
-let kThreshold = 20          // alert when battery is strictly below 20%
-let kRearmLevel = 25         // hysteresis: re-arm only after recovering to >= 25% (or charging)
+let kThreshold = 20                     // alert when battery is strictly below 20%
+let kRearmLevel = 25                    // hysteresis: re-arm only after recovering to >= 25% (or charging)
 let kCooldown: TimeInterval = 30 * 60   // never re-alert the same controller within 30 min
 let kHUDSeconds: TimeInterval = 6
 let kPollInterval: TimeInterval = 15
@@ -19,16 +20,289 @@ func log(_ s: String) {
     fflush(stdout)
 }
 
-struct PadInfo {
-    let key: String
+// MARK: - Controller Shell Color Tags
+struct ControllerColorTag: Identifiable, Equatable {
+    let id: String
     let name: String
-    var percent: Int?
-    var charging: Bool
-    var text: String? = nil     // optional display override, e.g. Joy-Con "L 100% · R 100%"
-    var coarseLow: Bool = false // Nintendo coarse level <= critical
-    var source: String = "GC"
+    let r: CGFloat
+    let g: CGFloat
+    let b: CGFloat
+    let needsBorderInLight: Bool
+    let needsBorderInDark: Bool
+
+    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0) }
+    var swiftUIColor: Color { Color(.sRGB, red: Double(r), green: Double(g), blue: Double(b), opacity: 1.0) }
+    var gcColor: GCColor { GCColor(red: Float(r), green: Float(g), blue: Float(b)) }
+
+    static let presets: [ControllerColorTag] = [
+        ControllerColorTag(id: "white",          name: "White",           r: 0.96, g: 0.96, b: 0.97, needsBorderInLight: true,  needsBorderInDark: false),
+        ControllerColorTag(id: "midnight_black", name: "Midnight Black",  r: 0.14, g: 0.15, b: 0.18, needsBorderInLight: false, needsBorderInDark: true),
+        ControllerColorTag(id: "cosmic_red",     name: "Cosmic Red",      r: 0.80, g: 0.12, b: 0.31, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "volcanic_red",   name: "Volcanic Red",    r: 0.78, g: 0.16, b: 0.18, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "starlight_blue", name: "Starlight Blue",  r: 0.22, g: 0.64, b: 0.91, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "cobalt_blue",    name: "Cobalt Blue",     r: 0.12, g: 0.33, b: 0.86, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "galactic_purple",name: "Galactic Purple", r: 0.50, g: 0.27, b: 0.88, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "nova_pink",      name: "Nova Pink",       r: 0.92, g: 0.30, b: 0.60, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "chroma_teal",    name: "Chroma Teal",     r: 0.08, g: 0.72, b: 0.65, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "xbox_green",     name: "Velocity Green",  r: 0.18, g: 0.72, b: 0.24, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "electric_volt",  name: "Electric Volt",   r: 0.85, g: 0.86, b: 0.13, needsBorderInLight: true,  needsBorderInDark: false),
+        ControllerColorTag(id: "sunset_orange",  name: "Sunset Orange",   r: 0.96, g: 0.48, b: 0.12, needsBorderInLight: false, needsBorderInDark: false),
+        ControllerColorTag(id: "sterling_silver",name: "Sterling Silver", r: 0.62, g: 0.65, b: 0.70, needsBorderInLight: false, needsBorderInDark: false),
+    ]
+
+    static let autoOrder: [String] = [
+        "starlight_blue", "cosmic_red", "xbox_green", "sunset_orange", "galactic_purple", "chroma_teal", "nova_pink", "electric_volt"
+    ]
+
+    static func byID(_ id: String?) -> ControllerColorTag? {
+        guard let id else { return nil }
+        return presets.first { $0.id == id }
+    }
+
+    static func autoTag(for index: Int) -> ControllerColorTag {
+        let id = autoOrder[abs(index) % autoOrder.count]
+        return byID(id) ?? presets[0]
+    }
 }
 
+// MARK: - Persistent Per-Controller Profile Store (keyed by hardware MAC / persistent ID)
+struct ControllerProfile: Codable, Equatable {
+    var nickname: String?
+    var colorID: String?
+}
+
+final class ControllerStore {
+    static let shared = ControllerStore()
+    private let defaultsKey = "controllerProfiles_v1"
+    private(set) var profiles: [String: ControllerProfile] = [:]
+
+    private init() { load() }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode([String: ControllerProfile].self, from: data) else {
+            return
+        }
+        profiles = decoded
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(profiles) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    func profile(for deviceID: String) -> ControllerProfile {
+        profiles[deviceID] ?? ControllerProfile()
+    }
+
+    func setNickname(_ nickname: String?, for deviceID: String) {
+        let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var p = profile(for: deviceID)
+        p.nickname = (trimmed?.isEmpty == false) ? trimmed : nil
+        store(p, for: deviceID)
+    }
+
+    func setColorID(_ colorID: String?, for deviceID: String) {
+        var p = profile(for: deviceID)
+        p.colorID = colorID
+        store(p, for: deviceID)
+    }
+
+    private func store(_ p: ControllerProfile, for deviceID: String) {
+        if p.nickname == nil && p.colorID == nil {
+            profiles.removeValue(forKey: deviceID)
+        } else {
+            profiles[deviceID] = p
+        }
+        save()
+    }
+}
+
+// MARK: - Read-only HID metadata lookup (Bluetooth MAC / Serial / Transport)
+struct HIDDeviceMeta {
+    let product: String
+    let serial: String      // normalized MAC (AA:BB:CC:DD:EE:FF) or serial string
+    let transport: String   // "Bluetooth", "USB", etc.
+    let vendorID: Int
+    let productID: Int
+}
+
+final class HIDMetadataReader {
+    static let shared = HIDMetadataReader()
+    private var mgr: IOHIDManager?
+
+    func start() {
+        let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let matches: [[String: Any]] = [
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_GamePad],
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_Joystick],
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_MultiAxisController]
+        ]
+        IOHIDManagerSetDeviceMatchingMultiple(m, matches as CFArray)
+        let r = IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
+        if r != kIOReturnSuccess { log("HIDMetadataReader open failed: \(r)") }
+        mgr = m
+    }
+
+    func currentDevices() -> [HIDDeviceMeta] {
+        guard let m = mgr, let set = IOHIDManagerCopyDevices(m) as? Set<IOHIDDevice> else { return [] }
+        return set.map { d in
+            let prod = (IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String) ?? ""
+            let rawSerial = (IOHIDDeviceGetProperty(d, kIOHIDSerialNumberKey as CFString) as? String) ?? ""
+            let transport = (IOHIDDeviceGetProperty(d, kIOHIDTransportKey as CFString) as? String) ?? ""
+            let vid = (IOHIDDeviceGetProperty(d, kIOHIDVendorIDKey as CFString) as? Int) ?? 0
+            let pid = (IOHIDDeviceGetProperty(d, kIOHIDProductIDKey as CFString) as? Int) ?? 0
+            return HIDDeviceMeta(
+                product: prod,
+                serial: Self.normalizeIdentifier(rawSerial),
+                transport: transport,
+                vendorID: vid,
+                productID: pid
+            )
+        }
+    }
+
+    // Extract a canonical uppercase colon-separated MAC (e.g. "7C:A8:5D:54:49:9E") if present.
+    static func extractMAC(from raw: String) -> String? {
+        let pattern = #"([0-9A-Fa-f]{2}[:\-]){5}[0-9A-Fa-f]{2}"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+              let range = Range(match.range, in: raw) else {
+            return nil
+        }
+        return String(raw[range]).replacingOccurrences(of: "-", with: ":").uppercased()
+    }
+
+    static func normalizeIdentifier(_ raw: String) -> String {
+        if let mac = extractMAC(from: raw) { return mac }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    static func shortSuffix(for deviceID: String) -> String? {
+        if let mac = extractMAC(from: deviceID) {
+            let parts = mac.split(separator: ":")
+            if parts.count == 6 { return "\(parts[4]):\(parts[5])" }
+        }
+        let cleaned = deviceID.filter { $0.isLetter || $0.isNumber }
+        if cleaned.count >= 4 { return String(cleaned.suffix(4)).uppercased() }
+        return nil
+    }
+}
+
+// MARK: - Controller Hardware Identity & Identification (Rumble + Lightbar Flash)
+enum ControllerIdentifier {
+    static func persistentID(for c: GCController, fallbackKey: String) -> String {
+        let keys = ["identifier", "persistentIdentifier", "physicalDeviceUniqueID"]
+        for k in keys {
+            if c.responds(to: Selector((k))), let raw = c.value(forKey: k) as? String, !raw.isEmpty {
+                if let mac = HIDMetadataReader.extractMAC(from: raw) { return mac }
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return fallbackKey
+    }
+}
+
+final class ControllerLocator {
+    static let shared = ControllerLocator()
+    private var activeEngines: [String: CHHapticEngine] = [:]
+
+    func identify(controller: GCController, deviceID: String, tagColor: ControllerColorTag?, completion: @escaping () -> Void) {
+        log("Identify triggered for \(controller.vendorName ?? controller.productCategory) [\(deviceID)]")
+        let group = DispatchGroup()
+
+        // 1. Double-pulse haptic vibration via CoreHaptics (works on PS5, PS4, Xbox, Switch)
+        if let haptics = controller.haptics, let engine = haptics.createEngine(withLocality: .default) {
+            group.enter()
+            do {
+                try engine.start()
+                let pulse1 = CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.92),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.50)
+                    ],
+                    relativeTime: 0.0,
+                    duration: 0.18
+                )
+                let pulse2 = CHHapticEvent(
+                    eventType: .hapticContinuous,
+                    parameters: [
+                        CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.92),
+                        CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.50)
+                    ],
+                    relativeTime: 0.34,
+                    duration: 0.22
+                )
+                let pattern = try CHHapticPattern(events: [pulse1, pulse2], parameters: [])
+                let player = try engine.makePlayer(with: pattern)
+                activeEngines[deviceID] = engine
+                try player.start(atTime: CHHapticTimeImmediate)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+                    engine.stop(completionHandler: nil)
+                    self?.activeEngines.removeValue(forKey: deviceID)
+                    group.leave()
+                }
+            } catch {
+                log("Identify haptics error: \(error.localizedDescription)")
+                group.leave()
+            }
+        }
+
+        // 2. Lightbar flash on DualSense / DualShock (restores original color afterward)
+        if let light = controller.light {
+            group.enter()
+            let original = light.color
+            let flashColor = tagColor?.gcColor ?? GCColor(red: 0.20, green: 0.85, blue: 1.0)
+            let dimColor = GCColor(red: 0.02, green: 0.02, blue: 0.02)
+            let steps: [(TimeInterval, GCColor)] = [
+                (0.00, flashColor),
+                (0.16, dimColor),
+                (0.30, flashColor),
+                (0.46, dimColor),
+                (0.60, flashColor),
+                (0.82, original)
+            ]
+            for (delay, color) in steps {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    light.color = color
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.88) {
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) {
+            completion()
+        }
+    }
+}
+
+struct PadInfo: Identifiable {
+    let key: String              // unique within current snapshot
+    let deviceID: String         // persistent hardware ID (BT MAC / persistentIdentifier / fallback)
+    let name: String             // raw vendorName / productCategory
+    var nickname: String? = nil  // user-assigned custom name
+    var customColorID: String? = nil
+    var resolvedColor: ControllerColorTag
+    var slotIndex: Int = 1       // 1-based index among same-model controllers
+    var sameModelCount: Int = 1  // total connected controllers of this same model
+    var playerIndex: Int? = nil  // 1..4 if GCController.playerIndex is set
+    var shortID: String? = nil   // e.g. "49:9E"
+    var transport: String? = nil // e.g. "Bluetooth", "USB"
+    var supportsIdentify: Bool = false
+    var supportsLight: Bool = false
+    var percent: Int?
+    var charging: Bool
+    var text: String? = nil      // optional display override, e.g. Joy-Con "L 100% · R 100%"
+    var coarseLow: Bool = false  // Nintendo coarse level <= critical
+    var source: String = "GC"
+
+    var id: String { key }
+}
 
 // MARK: - Joy-Con / Switch Pro battery from passive HID input reports
 // macOS GameController reports Joy-Con battery as 0% (discharging). The real level is in the
@@ -105,24 +379,16 @@ final class NintendoBatteryMonitor {
         default: return 5
         }
     }
-
-    static func label(for level: Int) -> String {
-        switch level {
-        case 8: return "Full"
-        case 6: return "Medium"
-        case 4: return "Low"
-        case 2: return "Very low"
-        default: return "Empty"
-        }
-    }
 }
 
 // MARK: - Xbox (Bluetooth LE) battery via the standard BLE Battery Service (0x180F / 0x2A19), read-only
+// Keyed by CBPeripheral.identifier so multiple connected Xbox controllers don't overwrite each other.
 final class BLEBatteryReader: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     static let shared = BLEBatteryReader()
+    struct Reading { let name: String; let percent: Int; let at: Date }
     private var central: CBCentralManager?
     private var peripherals: [CBPeripheral] = []
-    private(set) var levels: [String: (percent: Int, at: Date)] = [:]   // keyed by peripheral name
+    private(set) var readings: [UUID: Reading] = [:]
     var onUpdate: (() -> Void)?
     private var lastScan = Date.distantPast
 
@@ -148,8 +414,15 @@ final class BLEBatteryReader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
                 c.connect(p, options: nil)
             }
         }
-        let names = Set(found.compactMap { $0.name })
-        for k in levels.keys where !names.contains(k) { levels.removeValue(forKey: k) }
+        let ids = Set(found.map { $0.identifier })
+        for k in readings.keys where !ids.contains(k) { readings.removeValue(forKey: k) }
+    }
+
+    func orderedXboxReadings() -> [Reading] {
+        readings
+            .filter { $0.value.name.lowercased().contains("xbox") }
+            .sorted { $0.key.uuidString < $1.key.uuidString }
+            .map { $0.value }
     }
 
     private func readBattery(_ p: CBPeripheral, _ s: CBService) {
@@ -176,8 +449,8 @@ final class BLEBatteryReader: NSObject, CBCentralManagerDelegate, CBPeripheralDe
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         guard ch.uuid == CBUUID(string: "2A19"), let v = ch.value?.first, let name = p.name else { return }
         let pct = Int(v)
-        if levels[name]?.percent != pct { log("BLE battery \(name) = \(pct)%") }
-        levels[name] = (pct, Date())
+        if readings[p.identifier]?.percent != pct { log("BLE battery \(name) [\(p.identifier.uuidString.prefix(8))] = \(pct)%") }
+        readings[p.identifier] = Reading(name: name, percent: pct, at: Date())
         onUpdate?()
     }
 }
@@ -200,8 +473,9 @@ extension PadInfo {
     }
     var isJoyCon: Bool { let l = name.lowercased(); return l.contains("joy-con") || l.contains("joycon") }
     var isLow: Bool { coarseLow || ((percent ?? 100) < kThreshold && !charging) }
+    var hasCustomColor: Bool { customColorID != nil }
 
-    var displayName: String {
+    var baseModelName: String {
         let l = name.lowercased()
         if l.contains("dualsense") { return l.contains("edge") ? "DualSense Edge" : "PS5 DualSense" }
         if l.contains("dualshock") { return "PS4 DualShock" }
@@ -209,6 +483,19 @@ extension PadInfo {
         if isJoyCon { return "Joy-Con" }
         if l.contains("pro controller") { return "Switch Pro Controller" }
         return name
+    }
+
+    var displayName: String {
+        if let nick = nickname, !nick.isEmpty { return nick }
+        if sameModelCount > 1 { return "\(baseModelName) #\(slotIndex)" }
+        return baseModelName
+    }
+
+    var subtitleParts: [String] {
+        var parts: [String] = []
+        if let t = transport, !t.isEmpty { parts.append(t) }
+        if let s = shortID, !s.isEmpty { parts.append(s) }
+        return parts
     }
 
     // Parse "L 100% · R 70%" produced by the Joy-Con snapshot.
@@ -224,6 +511,7 @@ extension PadInfo {
 
 final class UIModel: ObservableObject {
     @Published var pads: [PadInfo] = []
+    @Published var identifyingDeviceID: String? = nil
     @Published var iconOnly: Bool = UserDefaults.standard.bool(forKey: "menuBarIconOnly") {
         didSet { UserDefaults.standard.set(iconOnly, forKey: "menuBarIconOnly") }
     }
@@ -238,7 +526,7 @@ final class HUD {
 
     func show(name: String, percent: Int, test: Bool = false) {
         hideItem?.cancel()
-        let w: CGFloat = 330, h: CGFloat = 64
+        let w: CGFloat = 340, h: CGFloat = 64
         let pad: CGFloat = 18   // room for shadow
         let pw = w + pad * 2, ph = h + pad * 2
 
@@ -369,8 +657,30 @@ struct CapsuleBar: View {
     }
 }
 
+struct ColorDotView: View {
+    let tag: ControllerColorTag
+    var size: CGFloat = 10
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let needsStroke = (colorScheme == .light && tag.needsBorderInLight) || (colorScheme == .dark && tag.needsBorderInDark)
+        Circle()
+            .fill(tag.swiftUIColor)
+            .frame(width: size, height: size)
+            .overlay(
+                Circle().strokeBorder(
+                    needsStroke ? Color.primary.opacity(0.35) : Color.primary.opacity(0.12),
+                    lineWidth: needsStroke ? 1.1 : 0.6
+                )
+            )
+    }
+}
+
 struct IconBadge: View {
     let kind: PadKind
+    let colorTag: ControllerColorTag
+    let showColorBadge: Bool
+
     var body: some View {
         let tint: Color = {
             switch kind {
@@ -388,11 +698,21 @@ struct IconBadge: View {
             }
         }()
         let symbol = candidates.first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil } ?? "gamecontroller.fill"
-        ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.16))
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(tint)
+        ZStack(alignment: .bottomTrailing) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.16))
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: 34, height: 34)
+
+            if showColorBadge {
+                ColorDotView(tag: colorTag, size: 11)
+                    .padding(1.5)
+                    .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                    .offset(x: 3, y: 3)
+            }
         }
         .frame(width: 34, height: 34)
     }
@@ -434,26 +754,79 @@ struct JoySideView: View {
     }
 }
 
+struct CardActionButton: View {
+    let title: String
+    let symbol: String
+    var active: Bool = false
+    var disabled: Bool = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: symbol).font(.system(size: 10, weight: .medium))
+                Text(title).font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(active ? Color.accentColor : (disabled ? Color.secondary.opacity(0.45) : Color.secondary))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hover && !disabled ? 0.08 : 0.04))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hover = $0 }
+    }
+}
+
 struct ControllerCard: View {
     let pad: PadInfo
+    let totalPads: Int
+    let isIdentifying: Bool
+    let onIdentify: () -> Void
+    let onRename: () -> Void
+    let onSelectColor: (String?) -> Void
+
+    @State private var showColorPicker = false
+
     var body: some View {
         let sides = pad.joySides
-        VStack(alignment: .leading, spacing: 9) {
+        let showDot = totalPads > 1 || pad.hasCustomColor
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                IconBadge(kind: pad.kind)
+                IconBadge(kind: pad.kind, colorTag: pad.resolvedColor, showColorBadge: showDot)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(pad.displayName)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-                    HStack(spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(pad.displayName)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                        if let pIdx = pad.playerIndex {
+                            Text("P\(pIdx)")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        }
+                    }
+                    HStack(spacing: 4) {
                         if pad.charging {
                             Image(systemName: "bolt.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.green)
                             Text("Charging")
                         } else {
-                            Text(pad.percent == nil ? "Connected · Battery unknown" : "Connected")
+                            Text(pad.percent == nil ? "Battery unknown" : "Connected")
+                        }
+                        if !pad.subtitleParts.isEmpty {
+                            Text("·")
+                            Text(pad.subtitleParts.joined(separator: " · "))
+                                .lineLimit(1)
                         }
                     }
-                    .font(.system(size: 11))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
@@ -461,6 +834,7 @@ struct ControllerCard: View {
                     PercentLabel(percent: pad.percent, charging: pad.charging)
                 }
             }
+
             if sides.count > 1 {
                 HStack(spacing: 14) {
                     ForEach(sides) { JoySideView(side: $0) }
@@ -475,6 +849,84 @@ struct ControllerCard: View {
             } else {
                 CapsuleBar(percent: pad.percent, charging: pad.charging)
                     .padding(.leading, 44)
+            }
+
+            // Compact per-controller controls: Identify (buzz + flash), Color tag, Rename
+            HStack(spacing: 6) {
+                if pad.supportsIdentify {
+                    CardActionButton(
+                        title: isIdentifying ? "Buzzing…" : "Identify",
+                        symbol: pad.supportsLight ? "sparkles" : "dot.radiowaves.left.and.right",
+                        active: isIdentifying,
+                        disabled: isIdentifying,
+                        action: onIdentify
+                    )
+                    .help(pad.supportsLight ? "Vibrate and flash lightbar to find this controller" : "Vibrate to find this controller")
+                }
+
+                Button(action: { withAnimation(.easeInOut(duration: 0.16)) { showColorPicker.toggle() } }) {
+                    HStack(spacing: 4) {
+                        ColorDotView(tag: pad.resolvedColor, size: 9)
+                        Text(pad.hasCustomColor ? pad.resolvedColor.name : "Color")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(showColorPicker ? Color.accentColor : Color.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(showColorPicker ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Pick a shell color tag for this controller")
+
+                CardActionButton(title: "Rename", symbol: "pencil", action: onRename)
+                    .help("Give this controller a custom name (remembered by device ID)")
+
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 44)
+
+            if showColorPicker {
+                VStack(alignment: .leading, spacing: 6) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(20), spacing: 6), count: 8), alignment: .leading, spacing: 6) {
+                        ForEach(ControllerColorTag.presets) { preset in
+                            let selected = pad.customColorID == preset.id
+                            Button(action: {
+                                onSelectColor(preset.id)
+                                withAnimation(.easeInOut(duration: 0.14)) { showColorPicker = false }
+                            }) {
+                                ZStack {
+                                    ColorDotView(tag: preset, size: 15)
+                                    if selected {
+                                        Circle()
+                                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                                            .frame(width: 20, height: 20)
+                                    }
+                                }
+                                .frame(width: 20, height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .help(preset.name)
+                        }
+                    }
+                    if pad.hasCustomColor {
+                        Button(action: {
+                            onSelectColor(nil)
+                            withAnimation(.easeInOut(duration: 0.14)) { showColorPicker = false }
+                        }) {
+                            Text("Reset to Auto")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, 44)
+                .padding(.top, 2)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.horizontal, 12)
@@ -513,6 +965,9 @@ struct FooterButton: View {
 
 struct PopoverView: View {
     @ObservedObject var model: UIModel
+    var onIdentify: (PadInfo) -> Void
+    var onRename: (PadInfo) -> Void
+    var onSelectColor: (PadInfo, String?) -> Void
     var onTest: () -> Void
     var onToggleLogin: () -> Void
     var onQuit: () -> Void
@@ -545,7 +1000,16 @@ struct PopoverView: View {
                 .padding(.vertical, 26)
             } else {
                 VStack(spacing: 8) {
-                    ForEach(model.pads, id: \.key) { ControllerCard(pad: $0) }
+                    ForEach(model.pads) { pad in
+                        ControllerCard(
+                            pad: pad,
+                            totalPads: model.pads.count,
+                            isIdentifying: model.identifyingDeviceID == pad.deviceID,
+                            onIdentify: { onIdentify(pad) },
+                            onRename: { onRename(pad) },
+                            onSelectColor: { colorID in onSelectColor(pad, colorID) }
+                        )
+                    }
                 }
             }
 
@@ -583,7 +1047,7 @@ struct PopoverView: View {
             }
         }
         .padding(12)
-        .frame(width: 292)
+        .frame(width: 316)
         .background(.ultraThinMaterial)
     }
 }
@@ -594,12 +1058,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var popover: NSPopover!
     let model = UIModel()
     var timer: Timer?
-    var alerted: [String: Date] = [:]     // key -> time of last alert while still low
+    var alerted: [String: Date] = [:]     // deviceID -> time of last alert while still low
     var notificationsOK = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         // Read controller state even when another app (e.g. Nightjar, fullscreen games) is frontmost.
         GCController.shouldMonitorBackgroundEvents = true
+        HIDMetadataReader.shared.start()
         NintendoBatteryMonitor.shared.start()
         BLEBatteryReader.shared.onUpdate = { [weak self] in self?.refresh(reason: "ble") }
         BLEBatteryReader.shared.start()
@@ -615,6 +1080,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
         let host = NSHostingController(rootView: PopoverView(
             model: model,
+            onIdentify: { [weak self] pad in self?.identifyPad(pad) },
+            onRename: { [weak self] pad in self?.renamePad(pad) },
+            onSelectColor: { [weak self] pad, colorID in self?.setColor(colorID, for: pad) },
             onTest: { [weak self] in self?.testAlert() },
             onToggleLogin: { [weak self] in self?.toggleLogin() },
             onQuit: { [weak self] in self?.quit() },
@@ -642,27 +1110,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: kPollInterval, repeats: true) { [weak self] _ in self?.refresh(reason: "poll") }
         timer?.tolerance = 3
         refresh(reason: "launch")
-        log("GamepadBatteryBar started; backgroundEvents=\(GCController.shouldMonitorBackgroundEvents)")
+        log("GamepadBatteryBar v1.2.0 started; backgroundEvents=\(GCController.shouldMonitorBackgroundEvents)")
     }
 
-    // Battery reading logic unchanged from v2.
     func snapshot() -> [PadInfo] {
         var out: [PadInfo] = []
         var seen: [String: Int] = [:]
         let nintendo = NintendoBatteryMonitor.shared.readings
-        for c in GCController.controllers() {
+        let hidDevices = HIDMetadataReader.shared.currentDevices()
+        let xboxBLEReadings = BLEBatteryReader.shared.orderedXboxReadings()
+        var xboxBLEIndex = 0
+
+        let controllers = GCController.controllers()
+        var modelTotals: [String: Int] = [:]
+        for c in controllers {
             let name = c.vendorName ?? c.productCategory
-            let n = (seen[name] ?? 0) + 1; seen[name] = n
-            let key = "\(name)#\(n)"
+            modelTotals[name, default: 0] += 1
+        }
+
+        for (idx, c) in controllers.enumerated() {
+            let name = c.vendorName ?? c.productCategory
+            let slot = (seen[name] ?? 0) + 1
+            seen[name] = slot
+            let fallbackKey = "\(name)#\(slot)"
+            let deviceID = ControllerIdentifier.persistentID(for: c, fallbackKey: fallbackKey)
+            let key = "\(deviceID)#\(slot)"
+
+            // Match read-only HID metadata for transport & MAC verification
+            let matchedHID = hidDevices.first { !$0.serial.isEmpty && $0.serial == deviceID }
+                ?? hidDevices.first { $0.product.caseInsensitiveCompare(name) == .orderedSame }
+
+            let profile = ControllerStore.shared.profile(for: deviceID)
+            let resolvedColor = ControllerColorTag.byID(profile.colorID) ?? ControllerColorTag.autoTag(for: idx)
+            let pIndex: Int? = (c.playerIndex != .indexUnset) ? (c.playerIndex.rawValue + 1) : nil
+            let shortID = HIDMetadataReader.shortSuffix(for: deviceID)
+
             var pct: Int? = nil
             var charging = false
             if let b = c.battery {
                 if b.batteryState != .unknown { pct = Int((b.batteryLevel * 100).rounded()) }
                 charging = (b.batteryState == .charging)
             }
-            var info = PadInfo(key: key, name: name, percent: pct, charging: charging)
-            let lname = name.lowercased()
 
+            var info = PadInfo(
+                key: key,
+                deviceID: deviceID,
+                name: name,
+                nickname: profile.nickname,
+                customColorID: profile.colorID,
+                resolvedColor: resolvedColor,
+                slotIndex: slot,
+                sameModelCount: modelTotals[name] ?? 1,
+                playerIndex: pIndex,
+                shortID: shortID,
+                transport: matchedHID?.transport,
+                supportsIdentify: (c.haptics != nil || c.light != nil),
+                supportsLight: (c.light != nil),
+                percent: pct,
+                charging: charging
+            )
+
+            let lname = name.lowercased()
             if lname.contains("joy-con") || lname.contains("joycon") || c.productCategory.lowercased().contains("joy-con") {
                 // GameController reports Joy-Con as 0%; use the level from the controller's input reports instead.
                 let sides = nintendo.filter { $0.key.lowercased().contains("joy-con") }
@@ -688,13 +1196,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             } else if lname.contains("xbox") {
                 if pct == nil {
-                    if let ble = BLEBatteryReader.shared.levels.first(where: { $0.key.lowercased().contains("xbox") })?.value {
-                        info.percent = ble.percent; info.source = "BLE"
+                    if xboxBLEIndex < xboxBLEReadings.count {
+                        info.percent = xboxBLEReadings[xboxBLEIndex].percent
+                        info.source = "BLE"
+                        xboxBLEIndex += 1
+                    } else if let ble = xboxBLEReadings.first {
+                        info.percent = ble.percent
+                        info.source = "BLE"
                     } else {
                         info.source = "none"
                     }
                 }
             }
+
             // A literal 0% from GameController with no corroborating source is treated as unknown.
             if info.source == "GC" && info.percent == 0 && !info.charging { info.percent = nil; info.source = "none" }
             out.append(info)
@@ -708,28 +1222,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.pads = pads
         updateStatusItem(pads)
 
-        let keys = Set(pads.map { $0.key })
-        for k in alerted.keys where !keys.contains(k) { alerted.removeValue(forKey: k) }
+        let ids = Set(pads.map { $0.deviceID })
+        for k in alerted.keys where !ids.contains(k) { alerted.removeValue(forKey: k) }
 
         for p in pads {
             guard let pct = p.percent else { continue }
             let low = p.coarseLow || pct < kThreshold
-            if p.charging || (!low && pct >= kRearmLevel) { alerted.removeValue(forKey: p.key); continue }
+            if p.charging || (!low && pct >= kRearmLevel) { alerted.removeValue(forKey: p.deviceID); continue }
             if low && !p.charging {
-                if let last = alerted[p.key], Date().timeIntervalSince(last) < kCooldown { continue }
-                alerted[p.key] = Date()
-                log("LOW BATTERY \(p.name) \(pct)% -> alert")
+                if let last = alerted[p.deviceID], Date().timeIntervalSince(last) < kCooldown { continue }
+                alerted[p.deviceID] = Date()
+                log("LOW BATTERY \(p.displayName) [\(p.deviceID)] \(pct)% -> alert")
                 alert(name: p.displayName, percent: pct)
             }
         }
         if reason != "poll" {
-            log("\(reason): " + (pads.isEmpty ? "no controllers" : pads.map { "\($0.name)=\($0.text ?? ($0.percent.map { "\($0)%" } ?? "unknown"))\($0.charging ? "(charging)" : "")[\($0.source)]" }.joined(separator: ", ")))
+            log("\(reason): " + (pads.isEmpty ? "no controllers" : pads.map { "\($0.displayName)[\($0.shortID ?? $0.deviceID)]=\($0.text ?? ($0.percent.map { "\($0)%" } ?? "unknown"))\($0.charging ? "(charging)" : "")[\($0.source)]" }.joined(separator: ", ")))
         }
     }
 
-    // Menu bar: icon + only the lowest known battery percentage (or icon only).
-    // 3-color status: charging -> icon + text green; low (not charging) -> icon + text red;
-    // otherwise standard adaptive template (white on dark menu bar / black on light).
+    // Build a crisp inline colored dot NSTextAttachment for the menu bar.
+    private func dotAttachment(for tag: ControllerColorTag, diameter: CGFloat = 7.5) -> NSAttributedString {
+        let img = NSImage(size: NSSize(width: diameter + 2, height: diameter + 2), flipped: false) { rect in
+            let insetRect = rect.insetBy(dx: 1, dy: 1)
+            let path = NSBezierPath(ovalIn: insetRect)
+            tag.nsColor.setFill()
+            path.fill()
+            NSColor.labelColor.withAlphaComponent(0.28).setStroke()
+            path.lineWidth = 0.8
+            path.stroke()
+            return true
+        }
+        img.isTemplate = false
+        let att = NSTextAttachment()
+        att.image = img
+        att.bounds = CGRect(x: 0, y: -0.5, width: diameter + 2, height: diameter + 2)
+        return NSAttributedString(attachment: att)
+    }
+
+    // Menu bar:
+    // - Single controller: classic v1.1.0 unified 3-color indicator (green charging / red low / adaptive),
+    //   plus an optional subtle color dot when the user has assigned a custom shell color tag.
+    // - Multi-controller (2+): icon + each controller's color dot & battery % side-by-side so you can
+    //   tell which controller has which charge at a single glance.
     func updateStatusItem(_ pads: [PadInfo]) {
         guard let b = statusItem.button else { return }
         let anyCharging = !pads.isEmpty && pads.contains { $0.charging }
@@ -749,14 +1284,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         b.contentTintColor = nil
         b.title = ""
 
-        let lowest = pads.compactMap { $0.percent }.min()
-        if !pads.isEmpty && !model.iconOnly, let lo = lowest {
-            b.attributedTitle = NSAttributedString(string: " \(lo)%", attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
-                .foregroundColor: tint ?? NSColor.labelColor,
-            ])
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+
+        if pads.count == 1 && !model.iconOnly {
+            let p = pads[0]
+            if let pct = p.percent {
+                let s = NSMutableAttributedString(string: " ")
+                if p.hasCustomColor {
+                    s.append(dotAttachment(for: p.resolvedColor, diameter: 7.0))
+                    s.append(NSAttributedString(string: " "))
+                }
+                s.append(NSAttributedString(string: "\(pct)%", attributes: [
+                    .font: font,
+                    .foregroundColor: tint ?? NSColor.labelColor,
+                ]))
+                b.attributedTitle = s
+            }
+        } else if pads.count > 1 && !model.iconOnly {
+            let s = NSMutableAttributedString(string: " ")
+            for (i, p) in pads.enumerated() {
+                if i > 0 {
+                    s.append(NSAttributedString(string: "  ", attributes: [.font: font]))
+                }
+                s.append(dotAttachment(for: p.resolvedColor, diameter: 7.5))
+                let pctText = p.percent.map { " \($0)%" } ?? " --"
+                let pctColor: NSColor = p.charging ? .systemGreen : (p.isLow ? .systemRed : .labelColor)
+                s.append(NSAttributedString(string: pctText, attributes: [
+                    .font: font,
+                    .foregroundColor: pctColor,
+                ]))
+            }
+            b.attributedTitle = s
+        } else {
+            b.attributedTitle = NSAttributedString(string: "")
         }
-        b.toolTip = pads.isEmpty ? "No controllers connected" : pads.map { "\($0.displayName): \($0.text ?? ($0.percent.map { "\($0)%" } ?? "battery unknown"))\($0.charging ? " (charging)" : "")" }.joined(separator: "\n")
+
+        b.toolTip = pads.isEmpty ? "No controllers connected" : pads.map { p in
+            let level = p.text ?? (p.percent.map { "\($0)%" } ?? "battery unknown")
+            let colorNote = (pads.count > 1 || p.hasCustomColor) ? " [\(p.resolvedColor.name)]" : ""
+            let idNote = p.shortID.map { " (\($0))" } ?? ""
+            return "\(p.displayName)\(colorNote)\(idNote): \(level)\(p.charging ? " (charging)" : "")"
+        }.joined(separator: "\n")
+    }
+
+    // MARK: - Per-controller Actions
+    func identifyPad(_ pad: PadInfo) {
+        let controllers = GCController.controllers()
+        var matched: GCController?
+        for (i, c) in controllers.enumerated() {
+            let name = c.vendorName ?? c.productCategory
+            let cid = ControllerIdentifier.persistentID(for: c, fallbackKey: "\(name)#\(i + 1)")
+            if cid == pad.deviceID {
+                matched = c
+                break
+            }
+        }
+        guard let ctrl = matched else {
+            log("Identify: controller not found for \(pad.deviceID)")
+            return
+        }
+        model.identifyingDeviceID = pad.deviceID
+        ControllerLocator.shared.identify(
+            controller: ctrl,
+            deviceID: pad.deviceID,
+            tagColor: pad.hasCustomColor || model.pads.count > 1 ? pad.resolvedColor : nil
+        ) { [weak self] in
+            if self?.model.identifyingDeviceID == pad.deviceID {
+                self?.model.identifyingDeviceID = nil
+            }
+        }
+    }
+
+    func setColor(_ colorID: String?, for pad: PadInfo) {
+        ControllerStore.shared.setColorID(colorID, for: pad.deviceID)
+        log("Set color for \(pad.deviceID) -> \(colorID ?? "auto")")
+        refresh(reason: "color")
+    }
+
+    func renamePad(_ pad: PadInfo) {
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Rename Controller"
+        let detail = pad.shortID.map { "\(pad.baseModelName) (\($0))" } ?? pad.baseModelName
+        alert.informativeText = "Choose a custom name for \(detail). Leave blank to restore the default name."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        if pad.nickname != nil {
+            alert.addButton(withTitle: "Reset")
+        }
+
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
+        input.placeholderString = pad.baseModelName
+        input.stringValue = pad.nickname ?? ""
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        let resp = alert.runModal()
+        if resp == .alertFirstButtonReturn {
+            ControllerStore.shared.setNickname(input.stringValue, for: pad.deviceID)
+            log("Renamed \(pad.deviceID) -> '\(input.stringValue)'")
+            refresh(reason: "rename")
+        } else if resp == .alertThirdButtonReturn {
+            ControllerStore.shared.setNickname(nil, for: pad.deviceID)
+            log("Reset name for \(pad.deviceID)")
+            refresh(reason: "rename")
+        }
     }
 
     @objc func togglePopover(_ sender: Any?) {

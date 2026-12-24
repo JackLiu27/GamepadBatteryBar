@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAME="GamepadBatteryBar"
-VERSION="${VERSION:-1.1.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-2}"
+VERSION="${VERSION:-1.2.0}"
+BUILD_NUMBER="${BUILD_NUMBER:-3}"
 BUNDLE_ID="io.github.jackliu27.GamepadBatteryBar"
 MIN_MACOS="13.0"
 ARCH_TARGET="arm64-apple-macosx${MIN_MACOS}"
@@ -26,7 +26,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
 
 echo "==> Compiling $APP_NAME $VERSION (arm64)"
 swiftc -O -swift-version 5 -target "$ARCH_TARGET" \
-  -framework AppKit -framework SwiftUI -framework GameController -framework UserNotifications -framework IOKit -framework CoreBluetooth \
+  -framework AppKit -framework SwiftUI -framework GameController -framework CoreHaptics -framework UserNotifications -framework IOKit -framework CoreBluetooth \
   Sources/main.swift -o "$APP/Contents/MacOS/$APP_NAME"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
